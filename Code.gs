@@ -22,7 +22,21 @@ function headers_(sheet) {
   return head;
 }
 
+// Dipakai halaman Apps Script; hanya pemilik skrip yang boleh.
 function getJobs() {
+  if (Session.getActiveUser().getEmail() !== Session.getEffectiveUser().getEmail()) throw new Error('Tidak diizinkan.');
+  return jobs_();
+}
+
+// Dipakai server Vercel; wajib menyertakan API_TOKEN dari Script Properties.
+function doPost(e) {
+  const token = PropertiesService.getScriptProperties().getProperty('API_TOKEN');
+  const ok = token && e.postData.contents === token;
+  return ContentService.createTextOutput(JSON.stringify(ok ? { jobs: jobs_() } : { error: 'unauthorized' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function jobs_() {
   const sheets = SpreadsheetApp.getActive().getSheets();
   // Tanpa form tertaut (spreadsheet demo), pakai tab yang punya kolom tenant.
   const sheet = sheets.find(x => x.getFormUrl()) || sheets.find(x => x.getLastColumn() &&
