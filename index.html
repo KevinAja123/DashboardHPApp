@@ -23,6 +23,12 @@ select{display:block;min-height:44px;margin-top:4px;padding:8px 12px;font:inheri
 .task+.task{margin-top:8px}
 h3{font:700 18px/1.3 var(--serif);margin:16px 0 4px}
 .reviews ul{margin:0;padding-left:20px}
+#alerts{margin-top:16px;padding:12px 16px;background:var(--urgent);color:#fff;border-radius:4px}
+#alerts h2{margin:0;padding:0;border:0;font-size:20px}
+#alerts ul{margin:8px 0 0;padding-left:20px}
+#alerts li{margin-top:8px}
+#alerts time{display:block;font-weight:600}
+#alerts p{margin:8px 0 0}
 #install summary{display:inline-block;margin-top:12px;min-height:44px;padding:8px 16px;border:2px solid var(--accent);border-radius:4px;color:var(--accent);background:#fff;font-weight:600;cursor:pointer;list-style:none}
 #install summary::-webkit-details-marker{display:none}
 #install li{margin-top:8px}
@@ -59,6 +65,7 @@ td:has(.task)::before{content:none}
 <main>
   <div class="lang" role="group" aria-label="Bahasa / Language"><button id="lang-id" lang="id">Indonesia</button><button id="lang-en" lang="en">English</button></div>
   <h1>Dashboard HP Tower</h1>
+  <aside id="alerts" hidden></aside>
   <details id="install"><summary></summary><ol></ol></details>
   <form id="login" hidden><label>Kata sandi / Password<input id="password" type="password" autocomplete="current-password" required></label><button>Buka dashboard</button></form>
   <label><span id="plabel"></span><select id="period"></select></label>
@@ -158,7 +165,26 @@ function groups(list, key, fallback) {
     .map(([name, g]) => [name, g.length, g.filter(j => !open(j)).length, g.filter(open).length, average(g)]);
 }
 
+// Laporan yang belum dikerjakan, terbaru di atas, tidak ikut pilihan periode.
+function alerts() {
+  const fresh = jobs.filter(j => j.status === 'Baru').sort((a, b) => b.created - a.created);
+  const box = $('alerts');
+  box.hidden = !fresh.length;
+  if (!fresh.length) return;
+  const list = el('ul');
+  fresh.slice(0, 5).forEach(j => {
+    const li = el('li'), time = el('time', new Date(j.created).toLocaleString(t('id-ID', 'en-GB'),
+      { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    time.dateTime = new Date(j.created).toISOString();
+    li.append(time, el('span', `${j.unit}: ${j.desc}`));
+    list.append(li);
+  });
+  box.replaceChildren(el('h2', t(`Laporan baru: ${fresh.length}`, `New reports: ${fresh.length}`)), list);
+  if (fresh.length > 5) box.append(el('p', t(`dan ${fresh.length - 5} laporan lain di bawah.`, `and ${fresh.length - 5} more below.`)));
+}
+
 function render() {
+  alerts();
   const list = jobs.filter(j => !$('period').value || month(j.created) === month(+$('period').value));
   const stats = el('dl', '', 'stats');
   [[t('Total laporan', 'Total reports'), list.length], [STATUS.Baru, list.filter(j => j.status === 'Baru').length],
