@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Source+Serif+4:opsz,wght@8..60,700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f4ef;--ink:#1d2421;--soft:#4a554f;--line:#c9c5ba;--accent:#0f5c4a;--urgent:#a3300f;
+  --serif:'Source Serif 4',Georgia,serif;--sans:'IBM Plex Sans',sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+main{max-width:1040px;margin:0 auto;padding:24px 16px 64px;overflow-wrap:anywhere}
+h1{font:700 32px/1.2 var(--serif);margin:0}
+h2{font:700 24px/1.25 var(--serif);margin:40px 0 8px;border-bottom:3px solid var(--ink);padding-bottom:8px}
+label{display:block;font-weight:600;margin-top:16px}
+select{display:block;min-height:44px;margin-top:4px;padding:8px 12px;font:inherit;border:1px solid var(--line);border-radius:4px;background:#fff}
+.lang{display:flex;justify-content:flex-end;gap:8px}
+.lang button{min-height:44px;padding:8px 12px;font:600 14px var(--sans);color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:4px;cursor:pointer}
+.lang button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.task+.task{margin-top:8px}
+h3{font:700 18px/1.3 var(--serif);margin:16px 0 4px}
+.reviews ul{margin:0;padding-left:20px}
+#install summary{display:inline-block;margin-top:12px;min-height:44px;padding:8px 16px;border:2px solid var(--accent);border-radius:4px;color:var(--accent);background:#fff;font-weight:600;cursor:pointer;list-style:none}
+#install summary::-webkit-details-marker{display:none}
+#install li{margin-top:8px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:24px 0 0}
+.stats div{border-top:1px solid var(--line);padding-top:8px}
+.stats dt{color:var(--soft)}
+.stats dd{margin:0;font:700 32px/1.2 var(--serif)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+tr{display:block;border-bottom:1px solid var(--line);padding:8px 0}
+td{display:flex;justify-content:space-between;gap:16px;text-align:right}
+td::before{content:attr(data-label);color:var(--soft);text-align:left;flex-shrink:0}
+td:first-child{display:block;text-align:left;font-weight:600}
+td:first-child::before{content:none}
+td:has(.task){display:block;text-align:left}
+td:has(.task)::before{content:none}
+.stats div:last-child{grid-column:1/-1}
+.hot{color:var(--urgent);font-weight:600}
+#msg.err{color:var(--urgent);font-weight:600}
+@media(min-width:720px){
+  .stats{grid-template-columns:repeat(5,1fr)}
+  .reviews{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+  .stats div:last-child{grid-column:auto}
+  thead{position:static;clip-path:none;width:auto;height:auto;display:table-header-group}
+  tr{display:table-row}
+  th,td,td:first-child,td:has(.task){display:table-cell;text-align:left;font-weight:400;padding:8px 16px 8px 0;vertical-align:top;border-bottom:1px solid var(--line)}
+  th,th:first-child{color:var(--soft);font-weight:600}
+  td::before{content:none}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="lang" role="group" aria-label="Bahasa / Language"><button id="lang-id" lang="id">Indonesia</button><button id="lang-en" lang="en">English</button></div>
+  <h1>Dashboard HP Tower</h1>
+  <details id="install"><summary></summary><ol></ol></details>
+  <label><span id="plabel"></span><select id="period"></select></label>
+  <p id="msg" role="status"></p>
+  <div id="board"></div>
+</main>
+<script>
+let jobs = [];
+let ID = true;
+try { ID = localStorage.getItem('lang') !== 'en'; } catch (e) {}
+const t = (id, en) => ID ? id : en;
+let STATUS, TYPES;
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls || '' });
+const month = ms => new Date(ms).toLocaleDateString(t('id-ID', 'en-GB'), { month: 'long', year: 'numeric' });
+const open = j => j.status !== 'Selesai';
+
+function span(ms) {
+  const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+  return d ? `${d} ${t('hari', 'd')} ${h} ${t('jam', 'h')}` : h ? `${h} ${t('jam', 'h')}` : `${m} ${t('menit', 'min')}`;
+}
+// Rata-rata dari laporan masuk sampai selesai; pekerjaan tanpa jam selesai tidak dihitung.
+function averageMs(list) {
+  const d = list.filter(j => !open(j) && j.done);
+  return d.length ? d.reduce((s, j) => s + j.done - j.created, 0) / d.length : null;
+}
+const average = list => averageMs(list) === null ? '-' : span(averageMs(list));
+const urgentOpen = j => open(j) && /^(Emergency|High)/.test(j.urgency);
+
+// Awal minggu (Senin) atau awal bulan dari suatu waktu.
+function startOf(ms, unit) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(),
+    unit === 'week' ? d.getDate() - (d.getDay() + 6) % 7 : 1).getTime();
+}
+const periodName = (start, unit) => unit === 'month' ? month(start)
+  : t('Minggu ', 'Week of ') + new Date(start).toLocaleDateString(t('id-ID', 'en-GB'), { day: 'numeric', month: 'short', year: 'numeric' });
+
+// Kalimat evaluasi: periode berjalan dibandingkan dengan periode sebelumnya.
+function review(unit) {
+  const start = startOf(Date.now(), unit);
+  const inPeriod = s => jobs.filter(j => startOf(j.created, unit) === s);
+  const now = inPeriod(start), before = inPeriod(startOf(start - 1, unit));
+  const box = el('div'), list = el('ul');
+  box.append(el('h3', (unit === 'week' ? t('Minggu ini', 'This week') : t('Bulan ini', 'This month')) + ` (${periodName(start, unit)})`), list);
+  const say = (text, cls) => list.append(el('li', text, cls));
+  say(t(`Laporan masuk: ${now.length}, periode sebelumnya ${before.length}.`, `Reports received: ${now.length}, previous period ${before.length}.`));
+  if (!now.length) return box;
+  const done = now.filter(j => !open(j)).length;
+  say(t(`Selesai: ${done} dari ${now.length} (${Math.round(done / now.length * 100)}%).`, `Finished: ${done} of ${now.length} (${Math.round(done / now.length * 100)}%).`));
+  const a = averageMs(now), b = averageMs(before);
+  if (a !== null && b !== null) say(a <= b
+    ? t(`Rata-rata selesai ${span(a)}, lebih cepat ${span(b - a)}.`, `Average time ${span(a)}, ${span(b - a)} faster.`)
+    : t(`Rata-rata selesai ${span(a)}, lebih lambat ${span(a - b)}.`, `Average time ${span(a)}, ${span(a - b)} slower.`));
+  else if (a !== null) say(t(`Rata-rata selesai ${span(a)}.`, `Average time ${span(a)}.`));
+  const [type, count] = groups(now, 'type', t('Tanpa jenis', 'No type'))[0];
+  if (count > 1) say(t(`Masalah terbanyak: ${TYPES[type] || type} (${count}).`, `Most common problem: ${type} (${count}).`));
+  const urgent = now.filter(urgentOpen).length;
+  if (urgent) say(t(`Perlu perhatian: ${urgent} pekerjaan mendesak belum selesai.`, `Needs attention: ${urgent} urgent job(s) still open.`), 'hot');
+  return box;
+}
+
+function history(unit, limit) {
+  const starts = [...new Set(jobs.map(j => startOf(j.created, unit)))].sort((a, b) => b - a).slice(0, limit);
+  return starts.map(s => {
+    const g = jobs.filter(j => startOf(j.created, unit) === s);
+    return [periodName(s, unit), g.length, g.filter(j => !open(j)).length, g.filter(open).length, average(g)];
+  });
+}
+
+function table(title, heads, rows, empty) {
+  const box = el('section');
+  box.append(el('h2', title));
+  if (!rows.length) { box.append(el('p', empty)); return box; }
+  const t = el('table'), thead = el('thead'), hr = el('tr'), body = el('tbody');
+  heads.forEach(h => { const th = el('th', h); th.scope = 'col'; hr.append(th); });
+  thead.append(hr);
+  rows.forEach(cells => {
+    const tr = el('tr');
+    cells.forEach((c, i) => {
+      const td = el('td');
+      td.dataset.label = heads[i];
+      td.append(c instanceof Node ? c : el('span', c));
+      tr.append(td);
+    });
+    body.append(tr);
+  });
+  t.append(thead, body);
+  box.append(t);
+  return box;
+}
+
+function groups(list, key, fallback) {
+  const map = new Map();
+  list.forEach(j => { const k = j[key] || fallback; map.set(k, [...(map.get(k) || []), j]); });
+  return [...map].sort((a, b) => b[1].length - a[1].length)
+    .map(([name, g]) => [name, g.length, g.filter(j => !open(j)).length, g.filter(open).length, average(g)]);
+}
+
+function render() {
+  const list = jobs.filter(j => !$('period').value || month(j.created) === month(+$('period').value));
+  const stats = el('dl', '', 'stats');
+  [[t('Total laporan', 'Total reports'), list.length], [STATUS.Baru, list.filter(j => j.status === 'Baru').length],
+   [t('Sedang berjalan', 'Ongoing'), list.filter(j => ['Dikerjakan', 'Menunggu'].includes(j.status)).length],
+   [STATUS.Selesai, list.filter(j => !open(j)).length], [t('Rata-rata selesai', 'Average time to finish'), average(list)]]
+    .forEach(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); stats.append(d); });
+
+  const none = t('Belum ada laporan di periode ini.', 'No reports in this period.');
+  const status = j => {
+    const urgent = open(j) && /^(Emergency|High)/.test(j.urgency);
+    return el('span', (STATUS[j.status] || j.status) + (urgent ? t(' · mendesak', ' · urgent') : ''), urgent ? 'hot' : '');
+  };
+  const cells = (j, time) => [`${j.unit} · ${j.tenant}`, `${TYPES[j.type] || j.type}: ${j.desc}`, status(j), j.pic || t('Belum ada', 'None yet'), time];
+  const cols = [t('Unit dan tenant', 'Unit and tenant'), t('Masalah', 'Problem'), 'Status', t('Petugas', 'Staff')];
+  const sumCols = [t('Masuk', 'Received'), STATUS.Selesai, t('Belum selesai', 'Open'), t('Rata-rata selesai', 'Average time')];
+
+  // Pekerjaan yang masih terbuka, dikelompokkan per petugas.
+  const byStaff = new Map();
+  list.filter(open).sort((a, b) => a.created - b.created).forEach(j => {
+    const k = j.pic || t('Belum ada petugas', 'Unassigned');
+    byStaff.set(k, [...(byStaff.get(k) || []), j]);
+  });
+  const tasks = [...byStaff].map(([name, g]) => {
+    const box = el('div');
+    g.forEach(j => box.append(el('div', `${j.unit}: ${j.desc} (${STATUS[j.status] || j.status}, ${span(Date.now() - j.created)})`, 'task')));
+    return [name, box];
+  });
+
+  // Evaluasi memakai semua data, tidak ikut pilihan periode.
+  const auto = el('section'), pair = el('div', '', 'reviews');
+  pair.append(review('week'), review('month'));
+  auto.append(el('h2', t('Evaluasi otomatis', 'Automatic review')), pair);
+  const periodCols = [t('Periode', 'Period'), ...sumCols];
+
+  $('board').replaceChildren(stats, auto,
+    table(t('Sedang dikerjakan siapa', 'Who is working on what'), [t('Petugas', 'Staff'), t('Pekerjaan', 'Work')], tasks,
+      t('Tidak ada pekerjaan terbuka di periode ini.', 'No open work in this period.')),
+    table(t('Masih berjalan, paling lama di atas', 'Still open, oldest first'), [...cols, t('Sudah berjalan', 'Open for')],
+      list.filter(open).sort((a, b) => a.created - b.created).map(j => cells(j, span(Date.now() - j.created))),
+      t('Semua pekerjaan di periode ini sudah selesai.', 'All work in this period is done.')),
+    table(t('Evaluasi per petugas', 'By staff'), [t('Petugas', 'Staff'), ...sumCols], groups(list, 'pic', t('Belum ada petugas', 'Unassigned')), none),
+    table(t('Evaluasi per jenis masalah', 'By problem type'), [t('Jenis masalah', 'Problem type'), ...sumCols],
+      groups(list, 'type', t('Tanpa jenis', 'No type')).map(([name, ...rest]) => [TYPES[name] || name, ...rest]), none),
+    table(t('Sudah selesai', 'Finished'), [...cols, t('Lama sampai selesai', 'Time to finish')],
+      list.filter(j => !open(j)).sort((a, b) => b.done - a.done).map(j => cells(j, j.done ? span(j.done - j.created) : '-')),
+      t('Belum ada pekerjaan selesai di periode ini.', 'No finished work in this period.')),
+    table(t('Rekap per minggu', 'Weekly summary'), periodCols, history('week', 8), none),
+    table(t('Rekap per bulan', 'Monthly summary'), periodCols, history('month', 12), none));
+}
+
+let loaded = false;
+// Nilai pilihan berupa angka waktu, jadi tetap sama saat bahasa diganti.
+function periods() {
+  const chosen = $('period').value;
+  const starts = [...new Set(jobs.map(j => { const d = new Date(j.created); return new Date(d.getFullYear(), d.getMonth()).getTime(); }))];
+  $('period').replaceChildren(new Option(t('Semua waktu', 'All time'), ''), ...starts.map(m => new Option(month(m), m)));
+  $('period').value = chosen;
+}
+function setLang(id) {
+  ID = id;
+  try { localStorage.setItem('lang', id ? 'id' : 'en'); } catch (e) {}
+STATUS = { Baru: t('Belum dikerjakan', 'Not started'), Dikerjakan: t('Dikerjakan', 'In progress'),
+    Menunggu: t('Menunggu', 'On hold'), Selesai: t('Selesai', 'Done') };
+  TYPES = ID ? { Electrical: 'Listrik', Plumbing: 'Air / pipa', 'HVAC / AC': 'AC', 'Fire protection': 'Proteksi kebakaran',
+    'Lift & escalator': 'Lift / eskalator', Lighting: 'Lampu', 'BAS / controls': 'Sistem kontrol',
+    'Generator & UPS': 'Genset / UPS', 'Civil & general': 'Sipil dan umum', Other: 'Lainnya' } : {};
+  document.documentElement.lang = t('id', 'en');
+  document.querySelector('h1').textContent = t('Dashboard HP Tower', 'HP Tower Dashboard');
+  $('plabel').textContent = t('Periode laporan masuk', 'Reporting period');
+  $('lang-id').setAttribute('aria-pressed', id);
+  $('lang-en').setAttribute('aria-pressed', !id);
+  installSteps();
+  if (loaded) { periods(); render(); } else $('msg').textContent = t('Memuat data...', 'Loading data...');
+}
+// Apps Script tidak bisa memicu instalasi sendiri, jadi tombol ini memandu langkahnya.
+function installSteps() {
+  const ua = navigator.userAgent;
+  const steps = /iPhone|iPad|iPod/.test(ua)
+    ? [t('Buka link dashboard ini di Safari.', 'Open this dashboard link in Safari.'),
+       t('Tekan tombol Bagikan (kotak dengan panah ke atas).', 'Tap the Share button (box with an up arrow).'),
+       t('Pilih "Tambah ke Layar Utama", lalu tekan Tambah.', 'Choose "Add to Home Screen", then tap Add.')]
+    : /Android/.test(ua)
+    ? [t('Buka link dashboard ini di Chrome.', 'Open this dashboard link in Chrome.'),
+       t('Tekan tombol titik tiga di kanan atas.', 'Tap the three-dot button at the top right.'),
+       t('Pilih "Tambahkan ke layar utama", lalu tekan Tambahkan.', 'Choose "Add to Home screen", then tap Add.')]
+    : [t('Di HP: buka link dashboard ini, lalu tekan tombol Pasang di HP lagi.', 'On a phone: open this dashboard link, then tap the install button again.'),
+       t('Di komputer: simpan halaman ini sebagai bookmark (Ctrl+D, atau Cmd+D di Mac).', 'On a computer: bookmark this page (Ctrl+D, or Cmd+D on a Mac).')];
+  $('install').querySelector('summary').textContent = t('Pasang di HP', 'Install on phone');
+  $('install').querySelector('ol').replaceChildren(...steps.map(x => el('li', x)));
+}
+const load = () => google.script.run
+  .withSuccessHandler(data => {
+    jobs = data.sort((a, b) => b.created - a.created);
+    loaded = true;
+    periods();
+    $('msg').className = '';
+    $('msg').textContent = '';
+    render();
+  })
+  .withFailureHandler(e => { $('msg').className = 'err'; $('msg').textContent = t('Data belum bisa dimuat. Muat ulang halaman.', 'Data could not be loaded. Reload the page.') + ' (' + e.message + ')'; })
+  .getJobs();
+$('lang-id').onclick = () => setLang(true);
+$('lang-en').onclick = () => setLang(false);
+setLang(ID);
+load();
+setInterval(load, 60000); // ambil data spreadsheet terbaru tiap menit
+$('period').onchange = render;
+</script>
+</body>
+</html>
